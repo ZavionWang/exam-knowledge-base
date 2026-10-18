@@ -74,6 +74,16 @@ def main(argv=None):
     def norm(p):
         return os.path.normcase(os.path.normpath(p))
     headset = {norm(f): set(h) for f, h in heads.items()}
+
+    # 跨文件锚点的目标未必是精讲笔记（如 官方题库/、教材原文/）。
+    # 只按精讲笔记建索引会把这类链接**一律误报成死链**，故按需索引任意目标文件。
+    _ext_cache = {}
+
+    def heads_of(path):
+        key = norm(path)
+        if key not in _ext_cache:
+            _ext_cache[key] = set(headings(path)) if os.path.isfile(path) else set()
+        return _ext_cache[key]
     others = {}                                     # 标题 -> 拥有它的文件（唯一才算）
     for f, hs in heads.items():
         for h in hs:
@@ -93,7 +103,7 @@ def main(argv=None):
                     full = os.path.join(base, path if path.endswith(".md") else path + ".md")
                     if not os.path.isfile(full):
                         dead.append((f, idx + 1, target, "文件不存在"))
-                    elif anchor.strip() and anchor.strip() not in headset.get(norm(full), set()):
+                    elif anchor.strip() and anchor.strip() not in heads_of(full):
                         dead.append((f, idx + 1, target, "目标文件无此标题"))
                     continue
                 anchor = target[1:].strip()
