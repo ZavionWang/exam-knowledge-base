@@ -47,13 +47,14 @@
 | 特性 | 说明 |
 |------|------|
 | 🧠 **为 Agent 而生** | 知识库是给 Claude Code / dsh 等 AI 的「考试记忆体」——用户刷题，Agent 讲题 |
+| 🧩 **自带 Skill** | `skills/exam-kb-search/` 装进 Claude Code / dsh 后**自动加载**，不用每次手贴提示词 |
 | 🔍 **四级定位引擎** | 板块 → 章 → 节 → 知识点，一道题 3 秒定位到对应笔记 |
 | 📋 **固定讲题协议** | 四段式输出：考点定位 → 准则/大纲依据 → 思路拆解 → 干扰项解析，稳定可复用 |
 | 🔁 **错题闭环** | 错题结构化回写、带知识点 ID 关联，**越刷越准** |
 | 🌱 **备考即建库** | 一边备考一边构建**本地个人知识库**，考完试知识资产留下，AI 越用越懂你 |
 | 📦 **即插即用** | 复制目录 → 换考纲 → 开讲，新科目 10 分钟上手 |
 | 🗂️ **Obsidian 原生** | 双链、索引、纯 Markdown，任何 Markdown 编辑器可用 |
-| 🛠️ **配套 CLI** | `tools/` 六件套：检索 / 回写 / 知识点ID / 覆盖率体检 / 链接体检 / 错位字修复。零依赖、离线可用、**111 项测试** |
+| 🛠️ **配套 CLI** | `tools/` 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率体检 / 链接体检 / 错位字修复。零依赖、离线可用、**120 项测试** |
 
 ## 2. 以题代学：不读教材，刷题即过
 
@@ -146,12 +147,13 @@
 >
 > 🏗️ **架构定位**：本项目 = **LLM Wiki × 词法检索 × Agent 阅读**的混合架构（不是向量 RAG，也不是纯 grep）——详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
-## 8. 配套工具：让协议真正跑起来的六个命令
+## 8. 配套工具：让协议真正跑起来的七个命令
 
-协议（`检索协议-模板.md`）规定「怎么讲题」，`tools/` 里的六个工具负责「**怎么把知识点找出来、怎么让知识库越用越厚**」。纯 Python 标准库，**零依赖、零联网、离线可用**。
+协议（`检索协议-模板.md`）规定「怎么讲题」，`tools/` 里的七个工具负责「**怎么把知识点找出来、怎么让知识库越用越厚**」。纯 Python 标准库，**零依赖、零联网、离线可用**。
 
 | 工具 | 干什么 | 关键设计 |
 |---|---|---|
+| `tools/kb-doctor.py` | **一键体检**：环境 / 知识库路径 / 工具 / 冒烟检索 / 错题ID | 先跑它：**只读、不改任何文件**；`✅/⚠️/❌` 逐项报告，有 ❌ 退出码 1 |
 | `tools/kb-search.py` | 全库检索 / 索引定位 / 看原文段 | 排序 = **目录层级（精讲笔记优先）→ BM25 相关度**；多词 OR 召回；同义词**子串扩展**（0.5 权重，`--no-expand` 可关）；表头给**真实命中总数** |
 | `tools/kb-backfill.py` | 把外部检索的结论**回写**进精讲笔记 | **无来源不入库**；只追加不覆写正文；自动备份；同知识点重复写 = 更新 |
 | `tools/kb-id.py` | 知识点 ID 注册表与校验 | 考点号全部从精讲笔记抽取（**笔记是唯一权威来源**）；抓「同一知识点多种写法」 |
@@ -160,13 +162,14 @@
 | `tools/kb-fix-glyphs.py` | PDF 字形错位修复 | 字符级只动「永不合法」的生僻错字，合法字走词组规则；改前自动备份 |
 
 ```bash
+python tools/kb-doctor.py                                  # 先体检：环境 / 路径 / 工具 / 冒烟检索
 python tools/kb-search.py "BCP 业务连续性" --project CIA-Part3   # 多词用空格分隔（OR 召回）
 python tools/kb-search.py --locate "重要性" --project CIA-Part3  # 只在索引层定位章节
 python tools/kb-backfill.py --from entry.json                    # 答完外部检索的题后回写
 python tools/kb-id.py --check --project CIA-Part3                # 错题库 ID 自检
 ```
 
-**111 项回归测试**：`python tools/test_kb_search.py`、`test_kb_backfill.py`、`test_kb_id.py`、`test_kb_tools.py`。详见 [`tools/README.md`](tools/README.md)。
+**120 项回归测试**：`python tools/test_kb_search.py`、`test_kb_backfill.py`、`test_kb_id.py`、`test_kb_tools.py`、`test_kb_doctor.py`。详见 [`tools/README.md`](tools/README.md)。
 
 > 为什么一个知识库项目要带测试：这三个工具会**写进你的知识库**。测试里死盯三条硬约束——
 > 回写必须让正文**字节不变**、无来源必须拒绝且不碰文件、重复写只能有一条。
@@ -186,6 +189,19 @@ cd exam-knowledge-base
 # 方式二：下载 ZIP（不想用 git 的话）
 # 仓库页面右上角 Code → Download ZIP → 解压即可，效果完全一样
 ```
+
+### 可选：把 skill 装进 AI 客户端（装一次，之后自动加载）
+
+仓库自带通用版 `skills/exam-kb-search/SKILL.md`。装进你的 AI 客户端的 skills 目录即可：
+
+```bash
+cp -r skills/exam-kb-search ~/.claude/skills/   # Claude Code（用户级）
+cp -r skills/exam-kb-search ~/.agents/skills/   # dsh（用户级）
+```
+
+Windows PowerShell：`Copy-Item -Recurse skills\exam-kb-search "$HOME\.claude\skills\"`（dsh 用 `$HOME\.agents\skills\`）。
+也可以放项目级：`<项目>/.claude/skills/` 或 `<项目>/.agents/skills/`。
+装好后直接发题即可；下面的「贴提示词」是没装 skill 时的兜底。
 
 ### 第二步：把这段提示词粘给你的 AI
 
@@ -231,7 +247,8 @@ exam-knowledge-base/
 ├── 检索协议-模板.md          # 📌 通用协议模板（复制到你的科目后实例化）
 ├── _索引-骨架模板.md         # 📌 索引空骨架（复制后按考纲填充）
 ├── docs/ARCHITECTURE.md      # 🏗️ 架构总览：LLM Wiki × 词法检索 × Agent 阅读（混合架构）
-├── tools/                    # 🛠️ 配套 CLI 六件套：检索 / 回写 / 知识点ID / 覆盖率 / 链接 / 错位字（零依赖，111 项测试）
+├── skills/exam-kb-search/    # 🧩 通用版 skill：装进 Claude Code / dsh 自动加载
+├── tools/                    # 🛠️ 配套 CLI 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率 / 链接 / 错位字（零依赖，120 项测试）
 └── CIA-Part3/                # 📌 示例实例：CIA Part 3（结构可复制到任何考试）
     ├── _索引.md              # 三级定位索引（板块→章→节→知识点）
     ├── 检索协议.md           # Agent 讲题协议（模板的 CIA 实例）
