@@ -12,6 +12,8 @@ test_kb_search.py — kb-search.py 回归测试
   3. 多词 OR       —— 旧版整串匹配，换种说法就搜不到
   4. 位置参数丢失  —— 旧版把第二个词静默丢弃，却照样输出「命中」（最危险的静默失效）
   5. 真实命中总数  —— 旧版表头统计的是截断后的数，不是真实数
+
+2026-12-14 新增：同义词扩展（substring 改写 + 低权重计入 BM25 + --no-expand）
 """
 import contextlib
 import importlib.util
@@ -90,9 +92,13 @@ class KbSearchTest(unittest.TestCase):
             p.write_text(content, encoding="utf-8")
         self._old_root = kb.KB_ROOT
         kb.KB_ROOT = self.root
+        # 既有用例在「无同义词表」的干净环境下跑，避免词表变动让老断言漂移
+        self._old_syn = kb.SYNONYM_FILE
+        kb.SYNONYM_FILE = os.path.join(self.root, "__no_synonyms__.txt")
 
     def tearDown(self):
         kb.KB_ROOT = self._old_root
+        kb.SYNONYM_FILE = self._old_syn
         self._tmp.cleanup()
 
     # ── P0-1 命中数不再饱和、真实总数正确 ───────────────────────────────
@@ -227,6 +233,101 @@ class KbSearchTest(unittest.TestCase):
         rc2, out2 = run("--info")
         self.assertEqual(rc2, 0)
         self.assertIn("projA", out2)
+
+
+
+class SynonymTest(unittest.TestCase):
+    """同义词扩展：子串改写 / 召回 / 权重 / --no-expand / 披露"""
+
+    SYN = "宣布|宣告\n危机|灾难\n# 注释行\n单个词不成分组\n"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        files = {
+            "_syn.txt": self.SYN,
+            "projA/教材原文/orig.md": "宣布危机\n",       # 用原词（主词）
+            "projA/教材原文/syn.md": "宣告灾难\n",        # 只用同义变体
+            "projA/教材原文/other.md": "无关内容，无同义词。\n",
+            "projA/_索引.md": "索引：BCP 业务连续性计划\n宣告灾难 条目\n",
+            "projA/精讲笔记/notes.md": "同义词说明：宣布危机就是宣告灾难。\n",
+        }
+        for rel, c in files.items():
+            p = Path(self.root) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(c, encoding="utf-8")
+        self._old_root, self._old_syn = kb.KB_ROOT, kb.SYNONYM_FILE
+        kb.KB_ROOT = self.root
+        kb.SYNONYM_FILE = os.path.join(self.root, "_syn.txt")
+
+    def tearDown(self):
+        kb.KB_ROOT, kb.SYNONYM_FILE = self._old_root, self._old_syn
+        self._tmp.cleanup()
+
+    def test_load_synonyms_parses_groups_both_ways(self):
+        m = kb.load_synonyms(os.path.join(self.root, "_syn.txt"))
+        self.assertEqual(m["宣布"], ["宣告"])
+        self.assertEqual(m["宣告"], ["宣布"])
+        self.assertIn("灾难", m["危机"])
+        self.assertNotIn("# 注释行", m)
+        self.assertEqual(m.get("单个词不成分组"), None)
+        # 文件不存在 → 空表，不抛异常
+        self.assertEqual(kb.load_synonyms(os.path.join(self.root, "nope.txt")), {})
+
+    def test_expand_substring_two_terms(self):
+        m = kb.load_synonyms(kb.SYNONYM_FILE)
+        added, pairs = kb.expand_query(["宣布危机"], m)
+        for want in ("宣告危机", "宣布灾难", "宣告灾难"):
+            self.assertIn(want, added)
+        self.assertNotIn("宣布危机", added)       # 不含原词
+        self.assertTrue(all(p[0] == "宣布危机" for p in pairs))
+        self.assertEqual(kb.expand_query(["无关"], m), ([], []))
+
+    def test_synonym_recall_reaches_doc_that_only_uses_variant(self):
+        rc, out = run("宣布危机", "--project", "projA", "--dir", "教材原文")
+        self.assertEqual(rc, 0)
+        self.assertIn("orig.md", out)
+        self.assertIn("syn.md", out)              # 扩展前它不含「宣布危机」，搜不到
+        self.assertNotIn("other.md", out)
+
+    def test_no_expand_flag_restores_strict_matching(self):
+        rc, out = run("宣布危机", "--project", "projA", "--dir", "教材原文", "--no-expand")
+        self.assertEqual(rc, 0)
+        self.assertIn("orig.md", out)
+        self.assertNotIn("syn.md", out)
+        self.assertNotIn("同义词扩展", out)
+
+    def test_synonym_hits_disclosed_with_weight(self):
+        rc, out = run("宣布危机", "--project", "projA", "--dir", "教材原文")
+        self.assertIn("同义词扩展 → ", out)
+        self.assertIn("宣告灾难", out)
+        self.assertIn("权重 0.5", out)
+
+    def test_original_term_ranks_above_synonym_only(self):
+        """同长度同 TF 的两个文件：含原词的必须排在只含同义词的前面（权重 0.5）"""
+        rc, out = run("宣布危机", "--project", "projA", "--dir", "教材原文", "--max-files", "9")
+        self.assertEqual(rc, 0)
+        self.assertLess(out.index("orig.md"), out.index("syn.md"))
+
+    def test_locate_also_expands(self):
+        # 定位层含「宣告灾难」的精讲笔记：搜「宣布危机」应能定位到它所在文件？
+        # 说明：notes.md 不在 LOCATE_NAMES 里，所以这里只验证不报错 + 有扩展披露
+        rc, out = run("--locate", "宣布危机", "--project", "projA")
+        self.assertIn("同义词扩展", out)
+
+    def test_expansion_capped(self):
+        m = kb.load_synonyms(kb.SYNONYM_FILE)
+        added, _ = kb.expand_query(["宣布危机"], m)
+        self.assertLessEqual(len(added), kb.MAX_EXPANSIONS)
+
+    def test_real_synonym_file_loads(self):
+        """仓库/工具目录的真实词表能被解析（缺文件则跳过）"""
+        real = Path(__file__).with_name("kb-synonyms.txt")
+        if not real.exists():
+            self.skipTest("kb-synonyms.txt 不在脚本目录（测试环境）")
+        m = kb.load_synonyms(str(real))
+        self.assertIn("宣告", m.get("宣布", []))
+        self.assertGreater(len(m), 100)
 
 
 class UnitTest(unittest.TestCase):

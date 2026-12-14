@@ -12,6 +12,7 @@ kb-search.py — 考试知识库搜索工具
   kb-search "关键词"                                 全文搜索（教材+笔记+错题库+索引）
   kb-search "词A 词B"                                多词检索（OR 语义，含全词的排前面）
   kb-search "关键词" --dir 教材原文                   只在某子目录搜（教材原文/精讲笔记/错题库）
+  kb-search "关键词" --no-expand                     关闭同义词扩展（默认开启）
   kb-search "关键词" --project CISA                   只搜某科目项目
   kb-search --locate "关键词"                         只搜定位层：_索引/知识点索引/思维导图/标准索引/检索协议
   kb-search --view "教材原文/11-IT安全性…md" 120-140   看某文件某段
@@ -29,6 +30,13 @@ kb-search.py — 考试知识库搜索工具
   第一级 目录层级 —— 精讲笔记(检索加速层) > 教材原文 > 错题库 > 其他（保持"精讲优先"纪律）
   第二级 BM25 相关度 —— TF 归一化 + IDF 稀有权重，解决"高频词压过精准定位"
   位置参数中除选项外的所有词都进查询（旧版会把第二个词静默丢弃）
+
+同义词扩展（2026-12-14 新增）：
+  词表 kb-synonyms.txt（同目录，可用 KB_SYNONYMS 覆盖），一行一组、| 分隔。
+  查询词做「子串级」同义改写（宣布危机 → 宣告危机 / 宣布灾难 / 宣告灾难），
+  扩展词以 SYNONYM_WEIGHT=0.5 的低权重计入 BM25；原词仍为 1.0。
+  这是为了治「教材写『宣告灾难』、人问『宣布危机』」这类口径差导致的召回失败。
+  --no-expand 关闭。
 """
 import sys
 import os
@@ -62,6 +70,70 @@ BM25_B = 0.75
 # 旧版只能整串匹配，用户/AI 的表述习惯依赖它；这里降级为"额外加权"而非"硬门槛"，
 # 既保住召回（多词 OR）又保住精度（含整串的排前）。
 PHRASE_BOOST = 2.0
+
+# ── 同义词扩展（2026-12-14）──────────────────────────────────────────────
+SYNONYM_FILE = os.environ.get("KB_SYNONYMS") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "kb-synonyms.txt")
+SYNONYM_WEIGHT = 0.5   # 扩展词权重：主词 1.0，扩展 0.5 —— 原词命中优先，扩展只负责召回
+MAX_EXPANSIONS = 24    # 单次查询最多扩展出的变体数，防组合爆炸
+
+
+def load_synonyms(path=None):
+    """读同义词表 → {小写词: [同组其他词, ...]}；文件不存在返回 {}。"""
+    path = path or SYNONYM_FILE
+    mapping = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                terms = []
+                for t in line.split("|"):
+                    t = t.strip().lower()
+                    if t and t not in terms:
+                        terms.append(t)
+                if len(terms) < 2:
+                    continue
+                for t in terms:
+                    bucket = mapping.setdefault(t, [])
+                    for alt in terms:
+                        if alt != t and alt not in bucket:
+                            bucket.append(alt)
+    except OSError:
+        return {}
+    return mapping
+
+
+def expand_query(tokens, synmap):
+    """子串级同义改写：对每个查询词，把命中同义词表的部分替换成同组其他词。
+    返回 (added, pairs)：
+      added = 新增变体（保序去重，不含原词）
+      pairs = [(原查询词, 变体)]  用于在输出里披露
+    例：宣布危机 → 宣告危机 / 宣布灾难 / 宣告灾难
+    """
+    added, pairs, seen = [], [], set(tokens)
+    for tok in tokens:
+        variants = [tok]
+        for _ in range(2):                     # 最多两轮替换，允许两个词同时被换掉
+            grew = False
+            for v in list(variants):
+                for term, alts in synmap.items():
+                    if term not in v:
+                        continue
+                    for alt in alts:
+                        nv = v.replace(term, alt)
+                        if nv and nv != v and nv not in variants and len(variants) < MAX_EXPANSIONS:
+                            variants.append(nv)
+                            grew = True
+            if not grew:
+                break
+        for v in variants[1:]:
+            if v not in seen:
+                seen.add(v)
+                added.append(v)
+                pairs.append((tok, v))
+    return added, pairs
 
 
 def kb_abspath(rel: str) -> str:
@@ -200,7 +272,7 @@ def load_docs(files):
     return docs
 
 
-def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, context=0):
+def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, context=0, expand=True):
     max_files = max(1, int(max_files))
     max_hits = max(1, int(max_hits))
     context = max(0, int(context))
@@ -209,7 +281,9 @@ def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, conte
     if not tokens:
         print("（查询词为空）", file=sys.stderr)
         return 2
-    pattern = build_pattern(tokens)
+    added, pairs = expand_query(tokens, load_synonyms()) if expand else ([], [])
+    all_tokens = tokens + added
+    pattern = build_pattern(all_tokens)
     phrase = re.sub(r"[\s\u3000]+", " ", query.strip()).lower() if len(tokens) > 1 else ""
 
     files = collect_files(project=project, dirname=dirname)
@@ -224,7 +298,7 @@ def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, conte
 
     n_docs = len(docs)
     avgdl = sum(d["dl"] for d in docs) / n_docs
-    df = {t: sum(1 for d in docs if t in d["text_lower"]) for t in tokens}
+    df = {t: sum(1 for d in docs if t in d["text_lower"]) for t in all_tokens}
 
     results = []
     for d in docs:
@@ -234,6 +308,8 @@ def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, conte
         score = 0.0
         for t in tokens:
             score += bm25_term(d["text_lower"].count(t), df.get(t, 0), n_docs, d["dl"], avgdl)
+        for t in added:   # 同义扩展词：低权重，只负责把说法不同的文档捞出来
+            score += SYNONYM_WEIGHT * bm25_term(d["text_lower"].count(t), df.get(t, 0), n_docs, d["dl"], avgdl)
         # 含完整短语的相对加权（乘性，与 BM25 量纲无关）
         if phrase and phrase in d["text_lower"]:
             score *= PHRASE_BOOST
@@ -257,6 +333,9 @@ def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, conte
     shown = results[:max_files]
 
     print(f"命中「{query}」：{total_hits} 处，分布在 {total_files} 个文件（共搜 {n_docs} 个）")
+    if pairs:
+        more = "…" if len(added) > 8 else ""
+        print(f"（同义词扩展 → {'、'.join(added[:8])}{more}；权重 {SYNONYM_WEIGHT}）")
     if total_files > len(shown):
         print(f"（按相关度只显示前 {len(shown)} 个文件，用 --max-files N 调整）")
     print("=" * 72)
@@ -281,12 +360,13 @@ def cmd_search(query, project=None, dirname=None, max_files=6, max_hits=8, conte
     return 0
 
 
-def cmd_locate(query, project=None):
+def cmd_locate(query, project=None, expand=True):
     tokens = tokenize_query(query)
     if not tokens:
         print("（查询词为空）", file=sys.stderr)
         return 2
-    pattern = build_pattern(tokens)
+    added, pairs = expand_query(tokens, load_synonyms()) if expand else ([], [])
+    pattern = build_pattern(tokens + added)
 
     files = collect_files(project=project, include_locate=True)
     if not files:
@@ -304,6 +384,8 @@ def cmd_locate(query, project=None):
     # 命中行数多者在前（越像目录条目越该先看）
     results.sort(key=lambda x: (-len(x[2]), x[0]))
     print(f"定位「{query}」命中文件：{len(results)} 个")
+    if pairs:
+        print(f"（同义词扩展 → {'、'.join(added[:8])}）")
     print("=" * 72)
     for rel, lines, hits in results:
         print(f"\n## {rel} — {len(hits)} 处")
@@ -397,6 +479,8 @@ def cmd_info():
         print(f"  {proj}：{len(projs[proj])} 个文件，约 {n:,} 行")
     print(f"合计约 {total_lines:,} 行")
     print("\n子目录示例：教材原文 / 精讲笔记 / 错题库；定位文件：_索引.md、IPPF索引.md、思维导图.md")
+    _syn = load_synonyms()
+    print(f"同义词表：{os.path.basename(SYNONYM_FILE)} · {len(_syn)} 个词有扩展（{SYNONYM_FILE}）")
     return 0
 
 
@@ -440,6 +524,7 @@ def main(argv=None):
     project = dirname = None
     max_files, max_hits, context = 6, 8, 0
     locate = False
+    expand = True
     query_parts = []
     i = 0
     while i < len(argv):
@@ -456,6 +541,8 @@ def main(argv=None):
             context = _to_int(argv[i + 1], 0); i += 2
         elif a == "--locate":
             locate = True; i += 1
+        elif a == "--no-expand":
+            expand = False; i += 1
         elif a == "--list":
             return cmd_list(project)
         elif a == "--info":
@@ -470,8 +557,8 @@ def main(argv=None):
         print("用法错误：缺少关键词。用 kb-search --help 查看。", file=sys.stderr)
         return 2
     if locate:
-        return cmd_locate(query, project)
-    return cmd_search(query, project, dirname, max_files, max_hits, context)
+        return cmd_locate(query, project, expand)
+    return cmd_search(query, project, dirname, max_files, max_hits, context, expand)
 
 
 if __name__ == "__main__":
