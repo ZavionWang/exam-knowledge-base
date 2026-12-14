@@ -79,6 +79,7 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("体检结果：✅", out)
         self.assertIn("工具与词表", out)
         self.assertIn("同义词表", out)
+        self.assertIn("[7/7] 建档完成度 ✅", out)
 
     def test_missing_root_fails_with_hint(self):
         rc, out = run_doctor("--kb-root", os.path.join(self.root, "nope-dir"))
@@ -99,6 +100,34 @@ class DoctorTest(unittest.TestCase):
         rc, out = run_doctor("--kb-root", self.root, "--project", "projB")
         self.assertEqual(rc, 1)
         self.assertIn("缺 _索引.md", out)
+
+    def _make_scaffold(self, name):
+        """模拟刚按模板复制出来、还没填的空骨架（占位符都在 + 精讲为空）。"""
+        p = Path(self.root) / name
+        (p / "精讲笔记").mkdir(parents=True)
+        (p / "_索引.md").write_text(
+            "# <考试名> — 知识库索引（骨架模板）\n\n-- 【填充：按你的考试补充具体说明】\n"
+            "| 【板块一】 | | | |\n", encoding="utf-8")
+        (p / "检索协议.md").write_text(
+            "# 检索协议模板\n\n按【实例化】说明替换【实例化】内容。\n", encoding="utf-8")
+        return p
+
+    def test_scaffold_placeholders_flagged_not_failed(self):
+        """只有模板占位符的空骨架：rc=0（可运行）但第 7 项要亮 ⚠️ 并列出 3 件事。"""
+        self._make_scaffold("projS")
+        rc, out = run_doctor("--kb-root", self.root, "--project", "projS")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[7/7] 建档完成度 ⚠️ 尚未建完", out)
+        self.assertIn("占位符", out)
+        self.assertIn("【实例化】未填", out)
+        self.assertIn("精讲笔记为空", out)
+        self.assertIn("知识库尚未建完", out)
+
+    def test_clean_fixture_has_no_build_warning(self):
+        rc, out = run_doctor("--kb-root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("尚未建完", out)
+        self.assertNotIn("⚠️", out)
 
     def test_env_kb_root_is_used(self):
         rc, out = run_doctor(env_kb=self.root)   # 不传 --kb-root，走环境变量

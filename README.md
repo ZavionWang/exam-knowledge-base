@@ -54,7 +54,7 @@
 | 🌱 **备考即建库** | 一边备考一边构建**本地个人知识库**，考完试知识资产留下，AI 越用越懂你 |
 | 📦 **即插即用** | 复制目录 → 换考纲 → 开讲，新科目 10 分钟上手 |
 | 🗂️ **Obsidian 原生** | 双链、索引、纯 Markdown，任何 Markdown 编辑器可用 |
-| 🛠️ **配套 CLI** | `tools/` 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率体检 / 链接体检 / 错位字修复。零依赖、离线可用、**120 项测试** |
+| 🛠️ **配套 CLI** | `tools/` 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率体检 / 链接体检 / 错位字修复。零依赖、离线可用、**122 项测试** |
 
 ## 2. 以题代学：不读教材，刷题即过
 
@@ -153,7 +153,7 @@
 
 | 工具 | 干什么 | 关键设计 |
 |---|---|---|
-| `tools/kb-doctor.py` | **一键体检**：环境 / 知识库路径 / 工具 / 冒烟检索 / 错题ID | 先跑它：**只读、不改任何文件**；`✅/⚠️/❌` 逐项报告，有 ❌ 退出码 1 |
+| `tools/kb-doctor.py` | **一键体检**：环境 / 知识库路径 / 工具 / 冒烟检索 / 错题ID / **建档完成度** | 先跑它：**只读、不改任何文件**；`✅/⚠️/❌` 逐项报告，有 ❌ 退出码 1；空骨架会提示还差哪几件 |
 | `tools/kb-search.py` | 全库检索 / 索引定位 / 看原文段 | 排序 = **目录层级（精讲笔记优先）→ BM25 相关度**；多词 OR 召回；同义词**子串扩展**（0.5 权重，`--no-expand` 可关）；表头给**真实命中总数** |
 | `tools/kb-backfill.py` | 把外部检索的结论**回写**进精讲笔记 | **无来源不入库**；只追加不覆写正文；自动备份；同知识点重复写 = 更新 |
 | `tools/kb-id.py` | 知识点 ID 注册表与校验 | 考点号全部从精讲笔记抽取（**笔记是唯一权威来源**）；抓「同一知识点多种写法」 |
@@ -169,7 +169,7 @@ python tools/kb-backfill.py --from entry.json                    # 答完外部�
 python tools/kb-id.py --check --project CIA-Part3                # 错题库 ID 自检
 ```
 
-**120 项回归测试**：`python tools/test_kb_search.py`、`test_kb_backfill.py`、`test_kb_id.py`、`test_kb_tools.py`、`test_kb_doctor.py`。详见 [`tools/README.md`](tools/README.md)。
+**122 项回归测试**：`python tools/test_kb_search.py`、`test_kb_backfill.py`、`test_kb_id.py`、`test_kb_tools.py`、`test_kb_doctor.py`。详见 [`tools/README.md`](tools/README.md)。
 
 > 为什么一个知识库项目要带测试：这三个工具会**写进你的知识库**。测试里死盯三条硬约束——
 > 回写必须让正文**字节不变**、无来源必须拒绝且不碰文件、重复写只能有一条。
@@ -192,7 +192,7 @@ cd exam-knowledge-base
 
 ### 可选：把 skill 装进 AI 客户端（装一次，之后自动加载）
 
-仓库自带通用版 `skills/exam-kb-search/SKILL.md`。装进你的 AI 客户端的 skills 目录即可：
+仓库自带通用版 `skills/exam-kb-search/SKILL.md`（含「首次建库 → 检索讲题 → 错题入库」全流程，第一次用会先读 `START-HERE.md` 建档）。装进你的 AI 客户端的 skills 目录即可：
 
 ```bash
 cp -r skills/exam-kb-search ~/.claude/skills/   # Claude Code（用户级）
@@ -248,7 +248,7 @@ exam-knowledge-base/
 ├── _索引-骨架模板.md         # 📌 索引空骨架（复制后按考纲填充）
 ├── docs/ARCHITECTURE.md      # 🏗️ 架构总览：LLM Wiki × 词法检索 × Agent 阅读（混合架构）
 ├── skills/exam-kb-search/    # 🧩 通用版 skill：装进 Claude Code / dsh 自动加载
-├── tools/                    # 🛠️ 配套 CLI 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率 / 链接 / 错位字（零依赖，120 项测试）
+├── tools/                    # 🛠️ 配套 CLI 七件套：一键体检 / 检索 / 回写 / 知识点ID / 覆盖率 / 链接 / 错位字（零依赖，122 项测试）
 └── CIA-Part3/                # 📌 示例实例：CIA Part 3（结构可复制到任何考试）
     ├── _索引.md              # 三级定位索引（板块→章→节→知识点）
     ├── 检索协议.md           # Agent 讲题协议（模板的 CIA 实例）

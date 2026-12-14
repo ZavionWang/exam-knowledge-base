@@ -42,7 +42,9 @@ python tools/kb-doctor.py --project CIA-Part3      # 指定科目
 python tools/kb-doctor.py --kb-root "D:\考试知识库"   # 体检你自己的知识库
 ```
 
-检查 6 项：① Python 版本（≥3.8）② 知识库定位 ③ 科目结构（_索引 / 精讲笔记 / 错题库 / 检索协议）④ 6 个工具 + 同义词表 ⑤ 冒烟检索（`--locate` + 全文检索）⑥ 错题库 ID（`kb-id --check`）。
+检查 7 项：① Python 版本（≥3.8）② 知识库定位 ③ 科目结构（_索引 / 精讲笔记 / 错题库 / 检索协议）④ 6 个工具 + 同义词表 ⑤ 冒烟检索（`--locate` + 全文检索）⑥ 错题库 ID（`kb-id --check`）⑦ **建档完成度**（`_索引.md` 的 `【填充】`/`<考试名>` 等占位符是否清掉、`检索协议.md` 的 `【实例化】` 是否填完、精讲笔记是否已开写）。
+
+新克隆的仓库 / 刚建的科目骨架：⑦ 会以 ⚠️ 列「还差哪些」——按 `START-HERE.md` 补齐后变 ✅；这不是故障，退出码仍为 0。
 
 ### kb-backfill.py — 把外部检索的结论写回知识库
 
@@ -108,10 +110,10 @@ python tools/test_kb_search.py      # 36 项：检索排序 / 多词 OR / 索引
 python tools/test_kb_backfill.py    # 28 项：回写幂等 / 无来源不入库 / 只追加
 python tools/test_kb_id.py          # 26 项：ID 抽取 / 校验 / ECO 形式
 python tools/test_kb_tools.py       # 21 项：覆盖率体检 / 链接体检 / 错位字修复
-python tools/test_kb_doctor.py      # 9 项：体检通过 / 失败路径 / 只读 / KB_ROOT 优先级
+python tools/test_kb_doctor.py      # 11 项：体检通过 / 失败路径 / 只读 / KB_ROOT 优先级 / 建档完成度
 ```
 
-共 **120 项**，纯标准库 `unittest`，零依赖。每个测试都在临时目录里建一个小知识库当夹具，
+共 **122 项**，纯标准库 `unittest`，零依赖。每个测试都在临时目录里建一个小知识库当夹具，
 不会碰你的真实数据。
 
 两个刻意的**反例**断言（都是实测踩坑后才加的）：

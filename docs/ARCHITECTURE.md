@@ -115,6 +115,6 @@ kb-search --view "精讲笔记/D4-2026运营.md" 724-766
 | `_索引-骨架模板.md` | 目录路由骨架（域 → 任务组 → 考点 → 精讲笔记行号） |
 | `tools/kb-search.py` | 词法检索引擎（BM25 + tier + 同义词扩展） |
 | `tools/kb-synonyms.txt` | 同义词词表（一行一组，`\|` 分隔） |
-| `tools/kb-doctor.py` | 一键体检：环境 / KB_ROOT / 科目结构 / 工具词表 / 冒烟检索 / 错题ID（只读） |
+| `tools/kb-doctor.py` | 一键体检：环境 / KB_ROOT / 科目结构 / 工具词表 / 冒烟检索 / 错题ID / **建档完成度**（占位符 + 精讲是否已写，只读） |
 | `tools/kb-id.py` / `kb-gaps.py` / `kb-links.py` / `kb-backfill.py` / `kb-fix-glyphs.py` | 治理与回写：ID 校验 / 覆盖率体检 / 死链体检 / 外部结论回写 / PDF 错字修复 |
-| `tools/test_kb_*.py` | 120 项回归测试 |
+| `tools/test_kb_*.py` | 122 项回归测试 |
